@@ -274,7 +274,17 @@ const GroupDetailScreen = () => {
             </View>
 
             {/* Group Total Summary Card */}
-            <View style={[styles.splitCard, cardShadow]}>
+            <TouchableOpacity
+              style={[styles.splitCard, cardShadow]}
+              activeOpacity={0.85}
+              onPress={() =>
+                navigation.navigate("GroupSpending", {
+                  groupId,
+                  groupName: group?.name || groupName,
+                  members,
+                })
+              }
+            >
               <View style={styles.splitRow}>
                 <View style={styles.splitItem}>
                    <Text style={styles.splitLabel}>Group Spending</Text>
@@ -283,9 +293,9 @@ const GroupDetailScreen = () => {
               </View>
               <View style={styles.splitFooter}>
                 <Ionicons name="information-circle-outline" size={16} color="rgba(255,255,255,0.8)" />
-                <Text style={styles.splitFooterText}>Total of all expenses (excluding settlement payments)</Text>
+                <Text style={styles.splitFooterText}>Tap to see spending by member</Text>
               </View>
-            </View>
+            </TouchableOpacity>
 
             <View style={styles.sectionRow}>
               <Text style={styles.sectionTitle}>MEMBERS ({members.length})</Text>
@@ -301,7 +311,19 @@ const GroupDetailScreen = () => {
                 const getsBack = bal > 0.01;
 
                 return (
-                  <View key={m.uid} style={styles.itemCard}>
+                  <TouchableOpacity
+                    key={m.uid}
+                    style={styles.itemCard}
+                    activeOpacity={0.8}
+                    onPress={() =>
+                      navigation.navigate("MemberExpenses", {
+                        groupId,
+                        groupName: group?.name || groupName,
+                        member: m,
+                        members,
+                      })
+                    }
+                  >
                     <Avatar name={m.name} />
                     <View style={styles.itemInfo}>
                       <Text style={styles.itemName} numberOfLines={1}>
@@ -326,7 +348,7 @@ const GroupDetailScreen = () => {
                         {isSettled ? "Settled" : getsBack ? `Gets ₹${Math.abs(bal).toFixed(2)}` : `Owes ₹${Math.abs(bal).toFixed(2)}`}
                       </Text>
                     </View>
-                  </View>
+                  </TouchableOpacity>
                 );
               })}
             </View>
