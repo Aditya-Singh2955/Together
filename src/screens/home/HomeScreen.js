@@ -22,7 +22,7 @@ import {
 } from "firebase/firestore";
 import { playOuchSound, playWowSound } from "../../utils/toastWithSound";
 import { formatExpenseDateTime } from "../../utils/date";
-import { getUserNetOnExpense } from "../../utils/balances";
+import { getUserNetOnExpense, roundMoney } from "../../utils/balances";
 
 const TEAL = "#1a9f8f";
 const TEAL_LIGHT = "#2bb7a8";
@@ -139,7 +139,7 @@ const HomeScreen = () => {
           // 3. Sort expenses by date (newest first)
           allExpenses.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
-          setTotalBalance(netBalance);
+          setTotalBalance(roundMoney(netBalance));
           setRecentActivities(allExpenses.slice(0, 5)); // Keep only the latest 5 for Home screen
         } catch (err) {
           console.error("Error fetching home data:", err);

@@ -25,7 +25,7 @@ import {
   updateDoc,
 } from "firebase/firestore";
 import { showSuccessToast, showErrorToast } from "../../utils/toastWithSound";
-import { computeMemberBalances, getSettleRelation } from "../../utils/balances";
+import { computePairwiseNets, getSettleRelation } from "../../utils/balances";
 
 const TEAL = "#1a9f8f";
 const TEAL_LIGHT = "#2bb7a8";
@@ -53,7 +53,6 @@ const SettleScreen = () => {
   // Data
   const [groups, setGroups] = useState([]);
   const [members, setMembers] = useState([]);
-  const [allMembers, setAllMembers] = useState([]);
   const [expenses, setExpenses] = useState([]);
 
   // Selections
@@ -93,10 +92,8 @@ const SettleScreen = () => {
                 const loadedMembers = memberDocs
                   .filter((d) => d.exists())
                   .map((d) => ({ uid: d.id, ...d.data() }));
-                setAllMembers(loadedMembers);
                 setMembers(loadedMembers.filter((m) => m.uid !== user.uid));
               } else {
-                setAllMembers([]);
                 setMembers([]);
               }
 
@@ -130,24 +127,76 @@ const SettleScreen = () => {
   );
 
   const myUid = auth.currentUser?.uid;
-  const balances = computeMemberBalances(
-    allMembers,
-    isEdit ? expenses.filter((e) => e.id !== settlement.id) : expenses
-  );
+  const relevantExpenses = isEdit
+    ? expenses.filter((e) => e.id !== settlement.id)
+    : expenses;
+  const pairwiseNets = computePairwiseNets(myUid, relevantExpenses);
+  const myBalance = Object.values(pairwiseNets).reduce((sum, n) => sum + n, 0);
   const selectedMember = members.find((m) => m.uid === selectedMemberId);
   const selectedRelation = selectedMemberId
-    ? getSettleRelation(myUid, selectedMemberId, balances)
+    ? getSettleRelation(selectedMemberId, pairwiseNets)
     : null;
   const parsedAmount = parseFloat(amount);
 
   const selectMember = (uid) => {
     setSelectedMemberId(uid);
-    const relation = getSettleRelation(myUid, uid, balances);
-    if (relation.type === "you_owe") {
+    const relation = getSettleRelation(uid, pairwiseNets);
+    if (relation.type === "you_owe" || relation.type === "owes_you") {
       setAmount(relation.amount.toFixed(2));
     } else {
       setAmount("");
     }
+  };
+
+  const youOweList = members.filter(
+    (m) => getSettleRelation(m.uid, pairwiseNets).type === "you_owe"
+  );
+  const owesYouList = members.filter(
+    (m) => getSettleRelation(m.uid, pairwiseNets).type === "owes_you"
+  );
+  if (
+    isEdit &&
+    selectedMemberId &&
+    !youOweList.some((m) => m.uid === selectedMemberId) &&
+    !owesYouList.some((m) => m.uid === selectedMemberId)
+  ) {
+    const editing = members.find((m) => m.uid === selectedMemberId);
+    if (editing) youOweList.push(editing);
+  }
+  const hasAnyone = youOweList.length + owesYouList.length > 0;
+
+  const renderMemberRow = (m, isLast) => {
+    const relation = getSettleRelation(m.uid, pairwiseNets);
+    return (
+      <TouchableOpacity
+        key={m.uid}
+        style={[styles.row, isLast && styles.rowLast]}
+        onPress={() => selectMember(m.uid)}
+      >
+        <View style={styles.avatar}>
+          <Text style={styles.avatarText}>{m.name?.charAt(0).toUpperCase()}</Text>
+        </View>
+        <View style={styles.rowInfo}>
+          <Text style={styles.rowText}>{m.name}</Text>
+          <Text
+            style={[
+              styles.rowHint,
+              relation.type === "you_owe" && styles.hintOwe,
+              relation.type === "owes_you" && styles.hintGet,
+            ]}
+          >
+            {relation.type === "you_owe"
+              ? `You owe ₹${relation.amount.toFixed(2)}`
+              : relation.type === "owes_you"
+              ? `Owes you ₹${relation.amount.toFixed(2)}`
+              : "All settled"}
+          </Text>
+        </View>
+        <View style={[styles.radio, selectedMemberId === m.uid && styles.radioSelected]}>
+          {selectedMemberId === m.uid && <View style={styles.radioDot} />}
+        </View>
+      </TouchableOpacity>
+    );
   };
 
   const handleSettle = async () => {
@@ -245,46 +294,45 @@ const SettleScreen = () => {
               {/* Step 2: Select Member and Amount */}
               {selectedGroupId && (
                 <View>
-                  <Text style={styles.sectionTitle}>Settle With</Text>
-                  <View style={[styles.card, cardShadow]}>
-                    {members.length === 0 ? (
-                      <Text style={styles.emptyText}>No other members in this group to settle with.</Text>
-                    ) : (
-                      members.map((m, index) => {
-                        const relation = getSettleRelation(myUid, m.uid, balances);
-                        return (
-                        <TouchableOpacity
-                          key={m.uid}
-                          style={[styles.row, index === members.length - 1 && styles.rowLast]}
-                          onPress={() => selectMember(m.uid)}
-                        >
-                          <View style={styles.avatar}>
-                            <Text style={styles.avatarText}>{m.name?.charAt(0).toUpperCase()}</Text>
-                          </View>
-                          <View style={styles.rowInfo}>
-                            <Text style={styles.rowText}>{m.name}</Text>
-                            <Text
-                              style={[
-                                styles.rowHint,
-                                relation.type === "you_owe" && styles.hintOwe,
-                                relation.type === "owes_you" && styles.hintGet,
-                              ]}
-                            >
-                              {relation.type === "you_owe"
-                                ? `You owe ₹${relation.amount.toFixed(2)}`
-                                : relation.type === "owes_you"
-                                ? `Owes you ₹${relation.amount.toFixed(2)}`
-                                : "All settled"}
-                            </Text>
-                          </View>
-                          <View style={[styles.radio, selectedMemberId === m.uid && styles.radioSelected]}>
-                            {selectedMemberId === m.uid && <View style={styles.radioDot} />}
-                          </View>
-                        </TouchableOpacity>
-                        );
-                      })
-                    )}
-                  </View>
+                  {Math.abs(myBalance) >= 0.01 && (
+                    <Text style={styles.totalHint}>
+                      {myBalance < 0
+                        ? `You need to pay ₹${Math.abs(myBalance).toFixed(2)} overall`
+                        : `You get back ₹${myBalance.toFixed(2)} overall`}
+                    </Text>
+                  )}
+
+                  {youOweList.length > 0 && (
+                    <>
+                      <Text style={styles.sectionTitle}>You owe</Text>
+                      <View style={[styles.card, cardShadow]}>
+                        {youOweList.map((m, index) =>
+                          renderMemberRow(m, index === youOweList.length - 1)
+                        )}
+                      </View>
+                    </>
+                  )}
+
+                  {owesYouList.length > 0 && (
+                    <>
+                      <Text style={styles.sectionTitle}>Owes you</Text>
+                      <View style={[styles.card, cardShadow]}>
+                        {owesYouList.map((m, index) =>
+                          renderMemberRow(m, index === owesYouList.length - 1)
+                        )}
+                      </View>
+                    </>
+                  )}
+
+                  {!hasAnyone && (
+                    <View style={[styles.card, cardShadow]}>
+                      <Text style={styles.emptyText}>
+                        {members.length === 0
+                          ? "No other members in this group to settle with."
+                          : "No one you owe or who owes you right now."}
+                      </Text>
+                    </View>
+                  )}
 
                   {selectedMemberId && (
                     <>
@@ -375,6 +423,12 @@ const styles = StyleSheet.create({
   headerTitle: { fontSize: 18, fontFamily: "Poppins_600SemiBold", color: TEXT_PRIMARY },
   scroll: { flex: 1 },
   scrollContent: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 40 },
+  totalHint: {
+    fontSize: 13,
+    fontFamily: "Poppins_600SemiBold",
+    color: "#0f172a",
+    marginBottom: 16,
+  },
   sectionTitle: { fontSize: 13, fontFamily: "Poppins_600SemiBold", color: "#64748b", marginBottom: 12, letterSpacing: 0.5 },
   card: { backgroundColor: CARD_BG, borderRadius: 24, padding: 16, marginBottom: 32, borderWidth: 1, borderColor: "#e2e8f0" },
   row: { flexDirection: "row", alignItems: "center", paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: "#f0f0f0" },

@@ -1,3 +1,6 @@
+const EPS = 0.01;
+export const roundMoney = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
 export const isSettlement = (expense) =>
   !!expense?.isSettlement || expense?.title === "Settle Up";
 
@@ -10,23 +13,24 @@ export const getPersonShare = (expense, uid) => {
   const shares = expense.shares || {};
 
   if (type === "amount") {
-    return parseFloat(shares[uid]) || 0;
+    return roundMoney(shares[uid]);
   }
   if (type === "percent") {
-    return (amt * (parseFloat(shares[uid]) || 0)) / 100;
+    return roundMoney((amt * (parseFloat(shares[uid]) || 0)) / 100);
   }
-  return amt / (splitAmong.length || 1);
+  return roundMoney(amt / (splitAmong.length || 1));
 };
 
 export const getUserNetOnExpense = (expense, uid) => {
-  const amt = parseFloat(expense.amount) || 0;
-  const isPayer = expense.paidBy === uid;
-  const inSplit = (expense.splitAmong || []).includes(uid);
-  const share = getPersonShare(expense, uid);
-
-  if (isPayer && inSplit) return amt - share;
-  if (isPayer && !inSplit) return amt;
-  if (!isPayer && inSplit) return -share;
+  const splitAmong = expense.splitAmong || [];
+  if (expense.paidBy === uid) {
+    return roundMoney(
+      splitAmong
+        .filter((id) => id !== uid)
+        .reduce((sum, id) => sum + getPersonShare(expense, id), 0)
+    );
+  }
+  if (splitAmong.includes(uid)) return roundMoney(-getPersonShare(expense, uid));
   return 0;
 };
 
@@ -37,16 +41,16 @@ export const computeMemberBalances = (members, expenses) => {
   });
 
   expenses.forEach((exp) => {
-    const amt = parseFloat(exp.amount) || 0;
     const payerUid = exp.paidBy;
     const splitAmong = exp.splitAmong || [];
-
-    if (memberBalances[payerUid] !== undefined) {
-      memberBalances[payerUid] += amt;
-    }
     splitAmong.forEach((splitUid) => {
+      if (splitUid === payerUid) return;
+      const share = getPersonShare(exp, splitUid);
+      if (memberBalances[payerUid] !== undefined) {
+        memberBalances[payerUid] = roundMoney(memberBalances[payerUid] + share);
+      }
       if (memberBalances[splitUid] !== undefined) {
-        memberBalances[splitUid] -= getPersonShare(exp, splitUid);
+        memberBalances[splitUid] = roundMoney(memberBalances[splitUid] - share);
       }
     });
   });
@@ -54,21 +58,36 @@ export const computeMemberBalances = (members, expenses) => {
   return memberBalances;
 };
 
-export const getSettleRelation = (myUid, otherUid, balances) => {
-  const myBal = balances[myUid] || 0;
-  const otherBal = balances[otherUid] || 0;
+/**
+ * Net vs each other member from shared bills.
+ * Positive = they owe you. Negative = you owe them.
+ * Sum of these nets equals your Home balance for this group.
+ */
+export const computePairwiseNets = (myUid, expenses) => {
+  const nets = {};
+  const bump = (uid, delta) => {
+    if (!uid || uid === myUid) return;
+    nets[uid] = roundMoney((nets[uid] || 0) + delta);
+  };
 
-  if (myBal < -0.01 && otherBal > 0.01) {
-    return {
-      type: "you_owe",
-      amount: Math.min(Math.abs(myBal), otherBal),
-    };
-  }
-  if (otherBal < -0.01 && myBal > 0.01) {
-    return {
-      type: "owes_you",
-      amount: Math.min(Math.abs(otherBal), myBal),
-    };
-  }
+  (expenses || []).forEach((exp) => {
+    const payer = exp.paidBy;
+    const splitAmong = exp.splitAmong || [];
+    if (payer === myUid) {
+      splitAmong.forEach((uid) => {
+        if (uid !== myUid) bump(uid, getPersonShare(exp, uid));
+      });
+    } else if (splitAmong.includes(myUid)) {
+      bump(payer, -getPersonShare(exp, myUid));
+    }
+  });
+
+  return nets;
+};
+
+export const getSettleRelation = (otherUid, pairwiseNets) => {
+  const net = roundMoney(pairwiseNets?.[otherUid]);
+  if (net > EPS) return { type: "owes_you", amount: net };
+  if (net < -EPS) return { type: "you_owe", amount: Math.abs(net) };
   return { type: "settled", amount: 0 };
 };
